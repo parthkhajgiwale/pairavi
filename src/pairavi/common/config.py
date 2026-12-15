@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # e.g. postgresql+asyncpg://pairavi_app:***@localhost:5432/pairavi
     database_url: str = ""
+    migration_database_url: str = ""
+    test_database_url: str = ""
+    test_migration_url: str = ""
     redis_url: str = ""
     # Filled in by Module 1 (tenancy, auth, entitlement)
     oidc_issuer: str = ""

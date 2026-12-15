@@ -7,6 +7,23 @@ on:
 jobs:
   python:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: postgres
+      PAIRAVI_MIGRATION_DATABASE_URL: postgresql+asyncpg://pairavi_migrator:migrator_dev_pw@localhost:5432/pairavi_test
+      PAIRAVI_TEST_DATABASE_URL: postgresql+asyncpg://pairavi_app:app_dev_pw@localhost:5432/pairavi_test
+      PAIRAVI_TEST_MIGRATION_URL: postgresql+asyncpg://pairavi_migrator:migrator_dev_pw@localhost:5432/pairavi_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,4 +34,6 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
+      - run: psql -h localhost -U postgres -f infra/postgres/setup_dev.sql
+      - run: alembic upgrade head
       - run: pytest -q
