@@ -58,6 +58,13 @@ async def platform_session(
         yield session
 
 
+async def scope_to_tenant(session: AsyncSession, tenant_id: UUID) -> None:
+    """Inside a platform transaction, also act as one tenant (e.g. to write its audit trail)."""
+    await session.execute(
+        text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": str(tenant_id)}
+    )
+
+
 async def check_database(url: str) -> bool:
     engine = make_engine(url, null_pool=True)
     try:
