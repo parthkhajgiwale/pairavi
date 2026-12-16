@@ -4,16 +4,23 @@ These tests need the test database to exist and be migrated (see README). If the
 not configured they are skipped, so the rest of the suite still runs anywhere.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from pairavi.common.app_factory import create_app
 from pairavi.common.config import get_settings
 from pairavi.common.db import make_engine, make_sessionmaker, platform_session, tenant_session
+from pairavi.common.tokens import generate_keypair, sign
+from pairavi.services.core_api.routes import router as core_router
+from pairavi.services.entitlement.routes import router as entitlement_router
 
 
 @dataclass
@@ -79,3 +86,122 @@ async def seed_tenant(maker: async_sessionmaker[AsyncSession], label: str) -> Se
             {"t": tid, "d": f'{{"note": "{canary}"}}'},
         )
     return Seeded(tenant_id=tid, canary=canary)
+
+
+# --- signing keys and an in-process API client (core-api + entitlement routes together) ------
+
+
+@dataclass
+class Keys:
+    auth_private: bytes
+    auth_public: bytes
+    ent_private: bytes
+    ent_public: bytes
+
+
+@pytest.fixture
+def keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Keys]:
+    auth_priv, auth_pub = generate_keypair()
+    ent_priv, ent_pub = generate_keypair()
+    files = {
+        "AUTH_PUBLIC_KEY_FILE": ("auth_public.pem", auth_pub),
+        "AUTH_PRIVATE_KEY_FILE": ("auth_private.pem", auth_priv),
+        "ENTITLEMENT_PUBLIC_KEY_FILE": ("ent_public.pem", ent_pub),
+        "ENTITLEMENT_PRIVATE_KEY_FILE": ("ent_private.pem", ent_priv),
+    }
+    for env, (name, data) in files.items():
+        (tmp_path / name).write_bytes(data)
+        monkeypatch.setenv(f"PAIRAVI_{env}", str(tmp_path / name))
+    get_settings.cache_clear()
+    yield Keys(auth_priv, auth_pub, ent_priv, ent_pub)
+    get_settings.cache_clear()
+
+
+class Api:
+    def __init__(self, client: httpx.AsyncClient, keys: Keys) -> None:
+        self.client = client
+        self.keys = keys
+
+    def token(
+        self,
+        *,
+        tenant_id: UUID | str | None = None,
+        email: str | None = None,
+        platform: bool = False,
+        sub: str | None = None,
+        verified: bool = True,
+        private: bytes | None = None,
+        ttl: int = 3600,
+        issued_at: float | None = None,
+    ) -> str:
+        if platform:
+            claims: dict[str, Any] = {"sub": sub or "staff-1", "role": "platform_admin"}
+        else:
+            claims = {
+                "sub": sub or f"sub-{email}",
+                "tenant_id": str(tenant_id),
+                "email": email,
+                "email_verified": verified,
+            }
+        return sign(
+            claims,
+            private or self.keys.auth_private,
+            issuer="pairavi-dev",
+            audience="pairavi",
+            ttl_seconds=ttl,
+            now=issued_at,
+        )
+
+    def platform(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token(platform=True)}"}
+
+    async def create_tenant(self, name: str, admin_email: str) -> dict[str, Any]:
+        r = await self.client.post(
+            "/v1/platform/tenants",
+            headers=self.platform(),
+            json={
+                "name": name,
+                "state": "MP",
+                "district": "Indore",
+                "admin_email": admin_email,
+                "admin_name": "Admin " + name,
+            },
+        )
+        assert r.status_code == 201, r.text
+        body: dict[str, Any] = r.json()
+        return body
+
+    async def headers(self, tenant_id: UUID | str, email: str, **kw: Any) -> dict[str, str]:
+        """Sign in, fetch an entitlement claim, return both headers."""
+        auth = {"Authorization": f"Bearer {self.token(tenant_id=tenant_id, email=email, **kw)}"}
+        r = await self.client.post("/v1/entitlement/claim", headers=auth)
+        assert r.status_code == 200, r.text
+        return {**auth, "X-Entitlement-Claim": r.json()["claim"]}
+
+    async def set_entitlement(self, tenant_id: UUID | str, **changes: Any) -> httpx.Response:
+        return await self.client.put(
+            f"/v1/platform/entitlements/{tenant_id}", headers=self.platform(), json=changes
+        )
+
+    async def add_user(
+        self, admin_headers: dict[str, str], email: str, role: str, name: str | None = None
+    ) -> dict[str, Any]:
+        r = await self.client.post(
+            "/v1/users",
+            headers=admin_headers,
+            json={"email": email, "full_name": name or email, "role": role},
+        )
+        assert r.status_code == 201, r.text
+        body: dict[str, Any] = r.json()
+        return body
+
+
+@pytest.fixture
+async def api(keys: Keys, maker: async_sessionmaker[AsyncSession]) -> AsyncIterator[Api]:
+    app = create_app("test")
+    app.include_router(core_router)
+    app.include_router(entitlement_router)
+    app.state.sessionmaker = maker
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield Api(client, keys)
