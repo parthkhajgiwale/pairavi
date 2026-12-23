@@ -114,6 +114,6 @@ def test_permission_matrix_matches_brd() -> None:
     assert can("typist", "drafting_write") and not can("typist", "drafting_finalise")
     assert can("advocate", "drafting_finalise")
     assert not can("clerk", "fees_view") and can("clerk", "cases_write")
-    assert not can("typist", "cases_write")
+    assert not can("typist", "cases_write") and can("typist", "cases_view")
     assert not can("client", "diary_view") and capabilities_for("client") == []
     assert not can("chamber_admin", "no_such_capability")
