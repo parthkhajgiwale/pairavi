@@ -19,6 +19,8 @@ from pairavi.common.app_factory import create_app
 from pairavi.common.config import get_settings
 from pairavi.common.db import make_engine, make_sessionmaker, platform_session, tenant_session
 from pairavi.common.tokens import generate_keypair, sign
+from pairavi.services.core_api.cases_routes import router as cases_router
+from pairavi.services.core_api.office_routes import router as office_router
 from pairavi.services.core_api.routes import router as core_router
 from pairavi.services.entitlement.routes import router as entitlement_router
 
@@ -40,7 +42,10 @@ async def maker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     owner = make_engine(s.test_migration_url, null_pool=True)
     async with owner.begin() as conn:
         await conn.execute(
-            text("TRUNCATE tenant, app_user, entitlement, usage_event, audit_event CASCADE")
+            text(
+                "TRUNCATE tenant, app_user, entitlement, usage_event, audit_event, "
+                "tenant_profile, case_counter, court_case, case_party CASCADE"
+            )
         )
     await owner.dispose()
 
@@ -84,6 +89,27 @@ async def seed_tenant(maker: async_sessionmaker[AsyncSession], label: str) -> Se
                 "VALUES (:t, 'seed', CAST(:d AS jsonb))"
             ),
             {"t": tid, "d": f'{{"note": "{canary}"}}'},
+        )
+        await s.execute(
+            text("INSERT INTO tenant_profile (tenant_id, office_code) VALUES (:t, :c)"),
+            {"t": tid, "c": f"C{label.upper()}"},
+        )
+        await s.execute(
+            text("INSERT INTO case_counter (tenant_id, year, last) VALUES (:t, 2026, 1)"),
+            {"t": tid},
+        )
+        case_id = (
+            await s.execute(
+                text(
+                    "INSERT INTO court_case (tenant_id, court, case_type, matter_type, stage) "
+                    "VALUES (:t, :court, 'RCS', 'civil', :stage) RETURNING id"
+                ),
+                {"t": tid, "court": f"Court {canary}", "stage": f"Stage {canary}"},
+            )
+        ).scalar_one()
+        await s.execute(
+            text("INSERT INTO case_party (tenant_id, case_id, side, name) VALUES (:t, :c, 1, :n)"),
+            {"t": tid, "c": case_id, "n": f"Party {canary}"},
         )
     return Seeded(tenant_id=tid, canary=canary)
 
@@ -171,6 +197,11 @@ class Api:
         body: dict[str, Any] = r.json()
         return body
 
+    async def chamber(self, name: str, admin_email: str) -> tuple[str, dict[str, str]]:
+        """Create a chamber and sign in as its admin: (tenant_id, headers)."""
+        t = await self.create_tenant(name, admin_email)
+        return t["tenant_id"], await self.headers(t["tenant_id"], admin_email)
+
     async def headers(self, tenant_id: UUID | str, email: str, **kw: Any) -> dict[str, str]:
         """Sign in, fetch an entitlement claim, return both headers."""
         auth = {"Authorization": f"Bearer {self.token(tenant_id=tenant_id, email=email, **kw)}"}
@@ -200,6 +231,8 @@ class Api:
 async def api(keys: Keys, maker: async_sessionmaker[AsyncSession]) -> AsyncIterator[Api]:
     app = create_app("test")
     app.include_router(core_router)
+    app.include_router(office_router)
+    app.include_router(cases_router)
     app.include_router(entitlement_router)
     app.state.sessionmaker = maker
     transport = httpx.ASGITransport(app=app)

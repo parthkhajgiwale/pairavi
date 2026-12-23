@@ -9,6 +9,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "ai_settings": frozenset({_A}),
     "audit_view": frozenset({_A}),
     "usage_view": frozenset({_A}),
+    "cases_view": frozenset({_A, _ADV, _CLK, _TYP}),  # typist needs the case to attach a draft
     "cases_write": frozenset({_A, _ADV, _CLK}),
     "diary_view": frozenset({_A, _ADV, _CLK, _TYP}),
     "diary_edit": frozenset({_A, _ADV, _CLK}),

@@ -20,6 +20,10 @@ DUMPS = {
     "entitlement": "SELECT row_to_json(t)::text FROM entitlement t",
     "usage_event": "SELECT row_to_json(t)::text FROM usage_event t",
     "audit_event": "SELECT row_to_json(t)::text FROM audit_event t",
+    "tenant_profile": "SELECT row_to_json(t)::text FROM tenant_profile t",
+    "case_counter": "SELECT row_to_json(t)::text FROM case_counter t",
+    "court_case": "SELECT row_to_json(t)::text FROM court_case t",
+    "case_party": "SELECT row_to_json(t)::text FROM case_party t",
 }
 
 Maker = async_sessionmaker[AsyncSession]
@@ -124,8 +128,12 @@ async def test_platform_sees_all_tenants(maker: Maker) -> None:
     async with platform_session(maker) as s:
         assert (await s.execute(text("SELECT count(*) FROM tenant"))).scalar_one() == 2
         assert (await s.execute(text("SELECT count(*) FROM entitlement"))).scalar_one() == 2
-        # audit rows (client activity) are not visible in platform mode
-        assert (await s.execute(text("SELECT count(*) FROM audit_event"))).scalar_one() == 0
+        # audit rows and case data (client activity) are not visible in platform mode
+        for table in ("audit_event", "court_case", "case_party", "case_counter"):
+            sql = f"SELECT count(*) FROM {table}"  # noqa: S608 - fixed names
+            assert (await s.execute(text(sql))).scalar_one() == 0, table
+        # ...but Tanat support can see office profiles (to fix an office code)
+        assert (await s.execute(text("SELECT count(*) FROM tenant_profile"))).scalar_one() == 2
 
 
 async def test_audit_log_is_append_only(maker: Maker) -> None:
