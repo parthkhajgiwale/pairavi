@@ -36,6 +36,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 "migrations/*" = ["S608"]
 # SQL text here is built only from fixed column lists; every value is a bound parameter.
 "src/pairavi/cases/repo.py" = ["S608"]
+"src/pairavi/cases/hearing_repo.py" = ["S608"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -27,7 +27,6 @@ def upgrade() -> None:
           SELECT COALESCE(current_setting('app.platform', true), '') = 'on'
         $$
     """)
-
     # --- tenant ----------------------------------------------------------------------------
     op.execute("""
         CREATE TABLE tenant (

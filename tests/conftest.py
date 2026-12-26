@@ -6,20 +6,25 @@ not configured they are skipped, so the rest of the suite still runs anywhere.
 
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from pairavi.common.app_factory import create_app
+from pairavi.common.clock import today_ist
 from pairavi.common.config import get_settings
 from pairavi.common.db import make_engine, make_sessionmaker, platform_session, tenant_session
 from pairavi.common.tokens import generate_keypair, sign
 from pairavi.services.core_api.cases_routes import router as cases_router
+from pairavi.services.core_api.diary_routes import router as diary_router
+from pairavi.services.core_api.ecourts_routes import router as ecourts_router
 from pairavi.services.core_api.office_routes import router as office_router
 from pairavi.services.core_api.routes import router as core_router
 from pairavi.services.entitlement.routes import router as entitlement_router
@@ -44,7 +49,7 @@ async def maker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         await conn.execute(
             text(
                 "TRUNCATE tenant, app_user, entitlement, usage_event, audit_event, "
-                "tenant_profile, case_counter, court_case, case_party CASCADE"
+                "tenant_profile, case_counter, court_case, case_party, hearing CASCADE"
             )
         )
     await owner.dispose()
@@ -111,6 +116,13 @@ async def seed_tenant(maker: async_sessionmaker[AsyncSession], label: str) -> Se
             text("INSERT INTO case_party (tenant_id, case_id, side, name) VALUES (:t, :c, 1, :n)"),
             {"t": tid, "c": case_id, "n": f"Party {canary}"},
         )
+        await s.execute(
+            text(
+                "INSERT INTO hearing (tenant_id, case_id, hearing_date, proceedings) "
+                "VALUES (:t, :c, '2026-01-05', :p)"
+            ),
+            {"t": tid, "c": case_id, "p": f"Proceedings {canary}"},
+        )
     return Seeded(tenant_id=tid, canary=canary)
 
 
@@ -144,9 +156,14 @@ def keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Keys]:
 
 
 class Api:
-    def __init__(self, client: httpx.AsyncClient, keys: Keys) -> None:
+    def __init__(self, client: httpx.AsyncClient, keys: Keys, app: FastAPI) -> None:
         self.client = client
         self.keys = keys
+        self.app = app
+
+    def set_today(self, day: date) -> None:
+        """Pin 'today' (India) for diary and hearing rules."""
+        self.app.dependency_overrides[today_ist] = lambda: day
 
     def token(
         self,
@@ -232,9 +249,11 @@ async def api(keys: Keys, maker: async_sessionmaker[AsyncSession]) -> AsyncItera
     app = create_app("test")
     app.include_router(core_router)
     app.include_router(office_router)
+    app.include_router(ecourts_router)
     app.include_router(cases_router)
+    app.include_router(diary_router)
     app.include_router(entitlement_router)
     app.state.sessionmaker = maker
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        yield Api(client, keys)
+        yield Api(client, keys, app)

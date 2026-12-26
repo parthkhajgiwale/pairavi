@@ -31,6 +31,7 @@ Req200 = Annotated[str, _constrained(1, 200)]
 Opt40 = Annotated[str, _constrained(0, 40)]
 Opt60 = Annotated[str, _constrained(0, 60)]
 Opt120 = Annotated[str, _constrained(0, 120)]
+Opt4000 = Annotated[str, _constrained(0, 4000)]
 
 
 class PartyIn(BaseModel):
@@ -50,7 +51,7 @@ class PartyOut(BaseModel):
     role_label: str | None
 
 
-def _blank_to_none(data: Any) -> Any:
+def blank_to_none(data: Any) -> Any:
     """Web forms send '' for empty boxes; treat that as 'not provided'."""
     if isinstance(data, dict):
         return {k: (None if isinstance(v, str) and not v.strip() else v) for k, v in data.items()}
@@ -72,12 +73,13 @@ class _CaseFields(BaseModel):
     acts_sections: Annotated[list[Req80], Field(max_length=30)] | None = None
     stage: Opt120 | None = None
     next_date: date | None = None
+    next_purpose: Opt120 | None = None
     handling_advocate_id: UUID | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _blanks(cls, data: Any) -> Any:
-        return _blank_to_none(data)
+        return blank_to_none(data)
 
     @field_validator("cnr")
     @classmethod
@@ -131,6 +133,7 @@ class CaseOut(BaseModel):
     acts_sections: list[str]
     stage: str | None
     next_date: date | None
+    next_purpose: str | None
     handling_advocate_id: UUID | None
     status: str
     outcome: str | None
