@@ -5,16 +5,16 @@ row-level security does the filtering. Nothing here builds SQL from user input.
 """
 
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-Row = dict[str, Any]
+from pairavi.common.clock import IST
 
-IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
+Row = dict[str, Any]
 
 
 def _one(rows: Any) -> Row | None:

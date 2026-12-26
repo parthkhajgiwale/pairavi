@@ -19,7 +19,7 @@ Row = dict[str, Any]
 COLUMNS = (
     "court", "bench", "case_type", "case_no", "case_year", "cnr", "filing_date", "matter_type",
     "law_regime", "fir_no", "police_station", "our_side", "acts_sections", "stage", "next_date",
-    "handling_advocate_id",
+    "next_purpose", "handling_advocate_id",
 )  # fmt: skip
 SELECT = (
     "SELECT c.id, c.file_no, "
@@ -69,7 +69,7 @@ async def backfill_file_numbers(s: AsyncSession, tenant_id: UUID, code: str) -> 
 # --- read --------------------------------------------------------------------------------------
 
 
-async def _attach_parties(s: AsyncSession, cases: list[Row]) -> list[Row]:
+async def attach_parties(s: AsyncSession, cases: list[Row]) -> list[Row]:
     if not cases:
         return cases
     r = await s.execute(
@@ -92,7 +92,7 @@ async def get_case(s: AsyncSession, case_id: UUID) -> Row | None:
     row = r.mappings().first()
     if row is None:
         return None
-    return (await _attach_parties(s, [dict(row)]))[0]
+    return (await attach_parties(s, [dict(row)]))[0]
 
 
 async def list_cases(
@@ -174,7 +174,7 @@ async def list_cases(
     sql = SELECT + (" WHERE " + " AND ".join(where) if where else "")
     sql += " ORDER BY c.updated_at DESC, c.id LIMIT :limit OFFSET :offset"
     r = await s.execute(text(sql), p)
-    return await _attach_parties(s, [dict(x) for x in r.mappings().all()])
+    return await attach_parties(s, [dict(x) for x in r.mappings().all()])
 
 
 # --- write -------------------------------------------------------------------------------------
@@ -287,3 +287,47 @@ async def cnr_in_use(s: AsyncSession, cnr: str, except_id: UUID | None = None) -
         {"c": cnr, "x": except_id},
     )
     return r.first() is not None
+
+
+async def find_existing(
+    s: AsyncSession,
+    cnr: str | None,
+    case_type: str | None,
+    case_no: str | None,
+    case_year: int | None,
+) -> tuple[Row | None, str | None]:
+    """Is this case already in the register? CNR first; otherwise case type + number + year.
+
+    The second rule ignores a case that already has a *different* CNR: the same number can exist
+    in two different courts, and those are two different cases."""
+    if cnr:
+        row = (
+            (
+                await s.execute(
+                    text("SELECT id, file_no, cnr FROM court_case WHERE cnr = :c"), {"c": cnr}
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row:
+            return dict(row), "cnr"
+    if case_type and case_no and case_year:
+        row = (
+            (
+                await s.execute(
+                    text(
+                        "SELECT id, file_no, cnr FROM court_case "
+                        "WHERE case_no = :n AND case_year = :y "
+                        "AND lower(case_type) = lower(:t) "
+                        "AND (cnr IS NULL OR cnr = CAST(:c AS text)) ORDER BY created_at LIMIT 1"
+                    ),
+                    {"n": case_no, "y": case_year, "t": case_type, "c": cnr},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row:
+            return dict(row), "case_number"
+    return None, None
