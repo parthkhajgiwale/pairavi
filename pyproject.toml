@@ -15,10 +15,11 @@ dependencies = [
   "asyncpg>=0.30",
   "alembic>=1.14",
   "pyjwt[crypto]>=2.9",
+  "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27", "ruff>=0.8", "mypy>=1.13"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27", "ruff>=0.8", "mypy>=1.13", "types-openpyxl"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pairavi"]
@@ -37,6 +38,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 # SQL text here is built only from fixed column lists; every value is a bound parameter.
 "src/pairavi/cases/repo.py" = ["S608"]
 "src/pairavi/cases/hearing_repo.py" = ["S608"]
+"src/pairavi/fees/repo.py" = ["S608"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
