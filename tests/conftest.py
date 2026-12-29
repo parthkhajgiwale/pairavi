@@ -25,6 +25,7 @@ from pairavi.common.tokens import generate_keypair, sign
 from pairavi.services.core_api.cases_routes import router as cases_router
 from pairavi.services.core_api.diary_routes import router as diary_router
 from pairavi.services.core_api.ecourts_routes import router as ecourts_router
+from pairavi.services.core_api.fees_routes import router as fees_router
 from pairavi.services.core_api.office_routes import router as office_router
 from pairavi.services.core_api.routes import router as core_router
 from pairavi.services.entitlement.routes import router as entitlement_router
@@ -49,7 +50,8 @@ async def maker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         await conn.execute(
             text(
                 "TRUNCATE tenant, app_user, entitlement, usage_event, audit_event, "
-                "tenant_profile, case_counter, court_case, case_party, hearing CASCADE"
+                "tenant_profile, case_counter, court_case, case_party, hearing, case_fee, "
+                "fee_payment CASCADE"
             )
         )
     await owner.dispose()
@@ -122,6 +124,17 @@ async def seed_tenant(maker: async_sessionmaker[AsyncSession], label: str) -> Se
                 "VALUES (:t, :c, '2026-01-05', :p)"
             ),
             {"t": tid, "c": case_id, "p": f"Proceedings {canary}"},
+        )
+        await s.execute(
+            text("INSERT INTO case_fee (tenant_id, case_id, agreed_total) VALUES (:t, :c, 50000)"),
+            {"t": tid, "c": case_id},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO fee_payment (tenant_id, case_id, paid_on, amount, mode, reference) "
+                "VALUES (:t, :c, '2026-01-06', 1000, 'cash', :r)"
+            ),
+            {"t": tid, "c": case_id, "r": f"Ref {canary}"},
         )
     return Seeded(tenant_id=tid, canary=canary)
 
@@ -252,6 +265,7 @@ async def api(keys: Keys, maker: async_sessionmaker[AsyncSession]) -> AsyncItera
     app.include_router(ecourts_router)
     app.include_router(cases_router)
     app.include_router(diary_router)
+    app.include_router(fees_router)
     app.include_router(entitlement_router)
     app.state.sessionmaker = maker
     transport = httpx.ASGITransport(app=app)

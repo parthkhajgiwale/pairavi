@@ -25,6 +25,8 @@ DUMPS = {
     "court_case": "SELECT row_to_json(t)::text FROM court_case t",
     "case_party": "SELECT row_to_json(t)::text FROM case_party t",
     "hearing": "SELECT row_to_json(t)::text FROM hearing t",
+    "case_fee": "SELECT row_to_json(t)::text FROM case_fee t",
+    "fee_payment": "SELECT row_to_json(t)::text FROM fee_payment t",
 }
 
 Maker = async_sessionmaker[AsyncSession]
@@ -130,7 +132,15 @@ async def test_platform_sees_all_tenants(maker: Maker) -> None:
         assert (await s.execute(text("SELECT count(*) FROM tenant"))).scalar_one() == 2
         assert (await s.execute(text("SELECT count(*) FROM entitlement"))).scalar_one() == 2
         # audit rows and case data (client activity) are not visible in platform mode
-        for table in ("audit_event", "court_case", "case_party", "case_counter", "hearing"):
+        for table in (
+            "audit_event",
+            "court_case",
+            "case_party",
+            "case_counter",
+            "hearing",
+            "case_fee",
+            "fee_payment",
+        ):
             sql = f"SELECT count(*) FROM {table}"  # noqa: S608 - fixed names
             assert (await s.execute(text(sql))).scalar_one() == 0, table
         # ...but Tanat support can see office profiles (to fix an office code)
